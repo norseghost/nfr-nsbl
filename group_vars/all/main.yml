@@ -1,4 +1,7 @@
 ---
+host:
+  is_unraid: "{{ 'Unraid' in ansible_facts.kernel }}"
+  is_ubuntu: "{{ ansible_facts.distribution == 'Ubuntu' }}"
 user:
   name: norseghost
   uid: 1000
