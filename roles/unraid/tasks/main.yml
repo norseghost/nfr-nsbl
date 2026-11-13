@@ -37,5 +37,40 @@
     state: directory
     mode: "0755"
 
+- name: Ensure persistent terminfo directory exists
+  ansible.builtin.file:
+    path: /boot/config/terminfo
+    state: directory
+    mode: "0755"
+
+- name: Download foot terminfo source
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/DanteAlighierin/foot/master/foot.info
+    dest: /boot/config/terminfo/foot.info
+    mode: "0644"
+
+- name: Ensure runtime terminfo directory exists
+  ansible.builtin.file:
+    path: /usr/share/terminfo
+    state: directory
+    mode: "0755"
+
+- name: Compile foot terminfo
+  ansible.builtin.shell:
+    cmd: |
+      sed 's/@default_terminfo@/foot/g' \
+        /boot/config/terminfo/foot.info | \
+        tic -x -e foot,foot-direct -o /usr/share/terminfo -
+  changed_when: true
+
+- name: Persist foot terminfo installation in go
+  ansible.builtin.blockinfile:
+    path: /boot/config/go
+    mode: "0666"
+    create: true
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - foot terminfo"
+    block: |
+      sed 's/@default_terminfo@/foot/g' /boot/config/terminfo/foot.info | tic -x -e foot,foot-direct -o /usr/share/terminfo -
+
 # TODO: move the above to a different file
 # TODO: add ssh keys at least
