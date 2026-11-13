@@ -33,26 +33,9 @@
 
 - name: Ensure flash backup parent directory exists
   ansible.builtin.file:
-    path: "{{ unraid_flash_dest | dirname }}"
+    path: "{{ unraid_flash_dest}}"
     state: directory
     mode: "0755"
-
-- name: Check if paths are btrfs subvolumes
-  ansible.builtin.command: >
-    btrfs subvolume show {{ item }}
-  loop:
-    - "{{ unraid_flash_snapdir }}"
-    - "{{ unraid_flash_dest }}"
-  register: unraid_flash_backup_subvol_checks
-  failed_when: false
-  changed_when: false
-
-  # TODO: use btrfs collection
-- name: Create missing btrfs subvolumes
-  ansible.builtin.command: >
-    btrfs subvolume create {{ item.item }}
-  loop: "{{ unraid_flash_backup_subvol_checks.results }}"
-  when: item.rc != 0
 
 # TODO: move the above to a different file
 # TODO: add ssh keys at least
