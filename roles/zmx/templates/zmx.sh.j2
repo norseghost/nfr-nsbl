@@ -1,0 +1,26 @@
+# zmx Bash integration
+if command -v zmx >/dev/null 2>&1; then
+
+    # Update tracked environment variables on each prompt
+    _zmx_env_hook() {
+        if [[ -n "${ZMX_SESSION:-}" ]]; then
+            eval "$(zmx print-env -s .)"
+        fi
+    }
+
+    # Preserve existing PROMPT_COMMAND
+    case ";${PROMPT_COMMAND:-};" in
+        *";_zmx_env_hook;"*) ;;
+        *)
+            PROMPT_COMMAND="_zmx_env_hook${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+            ;;
+    esac
+
+    # Display active session in prompt
+    if [[ -n "${ZMX_SESSION:-}" ]]; then
+        PS1="[${ZMX_SESSION}] ${PS1}"
+    fi
+
+    # Bash completion
+    eval "$(zmx completions bash)"
+fi

@@ -1,0 +1,21 @@
+#!/bin/bash
+
+set -euo pipefail
+
+ZMX_SOURCE="{{ zmx_unraid_binary }}"
+ZMX_TARGET="{{ zmx_unraid_runtime_path }}"
+ZMX_FRAGMENT="{{ zmx_unraid_persistent_dir }}/bashrc"
+ZMX_PROFILE="/root/.bash_profile"
+
+# Restore binary to runtime filesystem
+install -m 0755 "$ZMX_SOURCE" "$ZMX_TARGET"
+
+# Ensure login profile exists
+touch "$ZMX_PROFILE"
+
+# Source zmx integration on login
+SOURCE_LINE="[[ -f \"$ZMX_FRAGMENT\" ]] && source \"$ZMX_FRAGMENT\""
+
+if ! grep -Fqx "$SOURCE_LINE" "$ZMX_PROFILE"; then
+    printf '\n# zmx integration\n%s\n' "$SOURCE_LINE" >> "$ZMX_PROFILE"
+fi

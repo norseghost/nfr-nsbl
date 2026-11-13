@@ -1,0 +1,55 @@
+---
+- name: Validate architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.architecture in zmx_arch_map
+    fail_msg: "Unsupported architecture: {{ ansible_facts.architecture }}"
+
+- name: Get latest zmx release
+  ansible.builtin.uri:
+    url: "{{ zmx_github_api }}"
+    return_content: true
+    headers:
+      Accept: application/vnd.github+json
+    status_code: 200
+  register: zmx_release
+  check_mode: false
+
+- name: Set zmx version
+  ansible.builtin.set_fact:
+    zmx_version: "{{ zmx_release.json.tag_name | regex_replace('^v', '') }}"
+
+- name: Create temporary download directory
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: zmx
+  register: zmx_tmp
+
+- name: Install zmx
+  block:
+    - name: Download zmx
+      ansible.builtin.get_url:
+        url: >-
+          {{ zmx_download_base }}/zmx-{{ zmx_version }}-linux-{{ zmx_arch }}.tar.gz
+        dest: "{{ zmx_tmp.path }}/zmx.tar.gz"
+        mode: "0644"
+
+    - name: Extract zmx
+      ansible.builtin.unarchive:
+        src: "{{ zmx_tmp.path }}/zmx.tar.gz"
+        dest: "{{ zmx_tmp.path }}"
+        remote_src: true
+
+    - name: Include Unraid tasks
+      ansible.builtin.include_tasks: unraid.yml
+      when: host.is_unraid
+
+    - name: Include Linux tasks
+      ansible.builtin.include_tasks: linux.yml
+      when: not host.is_unraid
+
+  always:
+    - name: Remove temporary download directory
+      ansible.builtin.file:
+        path: "{{ zmx_tmp.path }}"
+        state: absent

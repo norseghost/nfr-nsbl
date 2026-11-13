@@ -1,0 +1,24 @@
+---
+
+zmx_arch_map:
+  x86_64: x86_64
+  aarch64: aarch64
+
+zmx_arch: "{{ zmx_arch_map[ansible_facts.architecture] }}"
+
+zmx_github_api: https://api.github.com/repos/neurosnap/zmx/releases/latest
+zmx_download_base: https://zmx.sh/a
+
+# Normal Linux installation
+zmx_install_path: /usr/local/bin/zmx
+
+# Unraid persistent storage
+zmx_unraid_persistent_dir: /boot/config/plugins/zmx
+zmx_unraid_binary: "{{ zmx_unraid_persistent_dir }}/zmx"
+
+# Runtime location (RAM filesystem)
+zmx_unraid_runtime_path: /usr/local/bin/zmx
+
+# Bash integration
+zmx_bashrc_path: /root/.bashrc
+zmx_bashrc_fragment: /etc/profile.d/zmx.sh

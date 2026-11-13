@@ -1,0 +1,45 @@
+---
+- name: Create persistent zmx directory
+  ansible.builtin.file:
+    path: "{{ zmx_unraid_persistent_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install persistent zmx binary
+  ansible.builtin.copy:
+    src: "{{ zmx_tmp.path }}/zmx"
+    dest: "{{ zmx_unraid_binary }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+
+
+- name: Install Unraid startup script
+  ansible.builtin.template:
+    src: unraid_setup.sh.j2
+    dest: "{{ zmx_unraid_persistent_dir }}/startup.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install zmx Bash integration
+  ansible.builtin.template:
+    src: zmx.sh.j2
+    dest: "{{ zmx_unraid_persistent_dir }}/zmx.sh"
+    mode: "0644"
+
+- name: Register zmx startup script in Unraid go file
+  ansible.builtin.blockinfile:
+    path: /boot/config/go
+    marker: "# {mark} ANSIBLE MANAGED ZMX"
+    insertafter: EOF
+    block: |
+      /bin/bash {{ zmx_unraid_persistent_dir }}/startup.sh
+
+- name: Install zmx immediately
+  ansible.builtin.command:
+    cmd: "/bin/bash {{ zmx_unraid_persistent_dir }}/startup.sh"
+  changed_when: true

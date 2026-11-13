@@ -1,0 +1,26 @@
+---
+- name: Install zmx binary
+  ansible.builtin.copy:
+    src: "{{ zmx_tmp.path }}/zmx"
+    dest: "{{ zmx_install_path }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install zmx Bash integration
+  ansible.builtin.template:
+    src: zmx.sh.j2
+    dest: "{{ zmx_bashrc_fragment }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Source zmx integration from root Bash configuration
+  ansible.builtin.lineinfile:
+    path: "{{ zmx_bashrc_path }}"
+    line: '[[ -f "{{ zmx_bashrc_fragment }}" ]] && source "{{ zmx_bashrc_fragment }}"'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
