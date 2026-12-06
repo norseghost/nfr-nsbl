@@ -38,7 +38,6 @@
 #
 - name: Set up server nodes
   hosts:
-    - trym
     - mimer
   roles:
-    - btrbk
+    - unraid

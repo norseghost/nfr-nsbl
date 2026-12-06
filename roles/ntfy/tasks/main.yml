@@ -7,15 +7,18 @@
     value: "{{ ipv4_addr }}"
     api_token: "{{ cloudflare.api_token }}"
 
-- name: Download ntfy GPG key
-  ansible.builtin.get_url:
-    url: "https://archive.ntfy.sh/apt/keyring.gpg"
-    dest: /usr/share/keyrings/ntfy-keyring.gpg
-    mode: "0644"
-
 - name: Add ntfy repository
-  ansible.builtin.apt_repository:
-    repo: "deb [arch=amd64 signed-by=/usr/share/keyrings/ntfy-keyring.gpg] https://archive.ntfy.sh/apt stable main"
+  ansible.builtin.deb822_repository:
+    name: ntfy
+    types:
+      - deb
+    uris: https://archive.ntfy.sh/apt
+    suites: stable
+    components:
+      - main
+    architectures:
+      - amd64
+    signed_by: https://archive.ntfy.sh/apt/keyring.gpg
     state: present
 
 - name: Ensure directories exist
