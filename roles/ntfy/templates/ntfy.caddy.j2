@@ -1,11 +1,15 @@
-
-# Headscale Reverse Proxy Configuration
+# ntfy Reverse Proxy Configuration
 {{ ntfy_url }} {
     # Logging for this specific service
     log {
         output file /var/log/caddy/{{ ntfy_subdomain }}.log
     }
     encode gzip zstd
+
+    # Ask ntfy to render PatchPanda's markdown on the docker topic
+    @docker path /docker
+    request_header @docker X-Markdown true
+
     handle {
         reverse_proxy localhost:{{ ntfy_port }} {
             header_up Host {host}
