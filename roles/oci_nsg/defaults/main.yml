@@ -1,0 +1,6 @@
+---
+oci_nsg_rules: []
+oci_nsg_state: present    # absent = remove this host from the NSG (NSG and rules are kept)
+oci_nsg_purge: false      # true = delete rules in the NSG that are not declared
+oci_nsg_prefix: nsg-
+oci_nsg_backup_dir: "{{ playbook_dir }}/.nsg-backups"

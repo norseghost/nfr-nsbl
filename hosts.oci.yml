@@ -1,0 +1,21 @@
+---
+# OCI dynamic inventory. Auth: ~/.oci/config (profile DEFAULT, or OCI_CONFIG_PROFILE).
+# Instance display names must match the host names used in this repo.
+# No ansible_user here: ansible.cfg's remote_user and the enroll role stay in charge.
+plugin: oracle.oci.oci
+regions:
+  - eu-stockholm-1
+primary_vnic_only: true
+filters:
+  - lifecycle_state: RUNNING
+hostname_format_preferences:
+  - display_name
+default_groups: []
+groups:
+  oci: true
+compose:
+  ansible_host: public_ip | default(private_ip, true)
+  oci_vnic_id: vnic_id
+  oci_vcn_id: vcn_id
+  oci_compartment_id: compartment_id
+  oci_region: region

@@ -1,0 +1,23 @@
+---
+argument_specs:
+  main:
+    short_description: Manage one OCI Network Security Group per service
+    options:
+      oci_nsg_name: {type: str, required: true}
+      oci_nsg_state: {type: str, choices: [present, absent], default: present}
+      oci_nsg_purge: {type: bool, default: false}
+      oci_nsg_prefix: {type: str, default: nsg-}
+      oci_nsg_backup_dir: {type: str}
+      oci_nsg_rules:
+        type: list
+        elements: dict
+        default: []
+        options:
+          direction: {type: str, required: true, choices: [ingress, egress]}
+          protocol: {type: str, required: true, choices: [tcp, udp, icmp, icmpv6, all]}
+          cidr: {type: str, required: true}
+          port: {type: raw}
+          icmp_type: {type: int}
+          icmp_code: {type: int}
+          stateless: {type: bool, default: false}
+          description: {type: str}

@@ -1,0 +1,163 @@
+---
+# The NSG and its rules are per service (run_once); VNIC membership is per host.
+- name: Manage OCI networking from the control node
+  delegate_to: localhost
+  become: false
+  environment:
+    OCI_REGION: "{{ oci_region }}"
+  vars:
+    _oci_nsg_display_name: "{{ oci_nsg_prefix ~ oci_nsg_name }}"
+    _oci_targets: "{{ ansible_play_hosts | map('extract', hostvars) | selectattr('oci_vnic_id', 'defined') | list }}"
+  block:
+    - name: Assert the OCI hosts share one VCN and compartment
+      ansible.builtin.assert:
+        that:
+          - _oci_targets | map(attribute='oci_vcn_id') | unique | length == 1
+          - _oci_targets | map(attribute='oci_compartment_id') | unique | length == 1
+        fail_msg: Split this play so that each run targets one VCN and one compartment.
+        quiet: true
+      run_once: true
+
+    - name: Look up the NSG
+      oracle.oci.oci_network_security_group_facts:
+        compartment_id: "{{ oci_compartment_id }}"
+        vcn_id: "{{ oci_vcn_id }}"
+        display_name: "{{ _oci_nsg_display_name }}"
+      register: _oci_nsg_found
+      run_once: true
+      check_mode: false
+
+    - name: Collect usable matches
+      ansible.builtin.set_fact:
+        _oci_nsg_matches: >-
+          {{ _oci_nsg_found.network_security_groups
+             | selectattr('lifecycle_state', 'equalto', 'AVAILABLE') | list }}
+      run_once: true
+
+    - name: Assert the NSG name is unambiguous
+      ansible.builtin.assert:
+        that: _oci_nsg_matches | length <= 1
+        fail_msg: "More than one NSG is named {{ _oci_nsg_display_name }} in this VCN."
+        quiet: true
+      run_once: true
+
+    - name: Create the NSG
+      oracle.oci.oci_network_security_group:
+        compartment_id: "{{ oci_compartment_id }}"
+        vcn_id: "{{ oci_vcn_id }}"
+        display_name: "{{ _oci_nsg_display_name }}"
+        freeform_tags:
+          managed_by: ansible
+      register: _oci_nsg_created
+      when:
+        - oci_nsg_state == 'present'
+        - _oci_nsg_matches | length == 0
+      run_once: true
+
+    - name: Record the NSG ID (empty if it does not exist yet)
+      ansible.builtin.set_fact:
+        _oci_nsg_id: >-
+          {{ _oci_nsg_matches[0].id if _oci_nsg_matches | length > 0
+             else ((_oci_nsg_created.network_security_group | default({}, true)).id | default('')) }}
+      run_once: true
+
+    - name: Reconcile the rules
+      when: oci_nsg_state == 'present'
+      block:
+        - name: Read current rules
+          oracle.oci.oci_network_security_group_security_rule_facts:
+            network_security_group_id: "{{ _oci_nsg_id }}"
+          register: _oci_nsg_current
+          when: _oci_nsg_id | length > 0
+          run_once: true
+          check_mode: false
+
+        - name: Plan rule changes
+          ansible.builtin.set_fact:
+            _oci_nsg_plan: >-
+              {{ _oci_nsg_current.network_security_group_security_rules
+                 | default([]) | oci_nsg_plan(oci_nsg_rules) }}
+          run_once: true
+
+        - name: Show planned rule changes
+          ansible.builtin.debug:
+            msg:
+              nsg: "{{ _oci_nsg_display_name }}"
+              add: "{{ _oci_nsg_plan.add }}"
+              undeclared: "{{ _oci_nsg_plan.stale }}"
+              undeclared_will_be_deleted: "{{ oci_nsg_purge | bool }}"
+          when: (_oci_nsg_plan.add | length > 0) or (_oci_nsg_plan.stale | length > 0)
+          run_once: true
+
+        - name: Back up rules before deleting any
+          when:
+            - oci_nsg_purge | bool
+            - _oci_nsg_plan.stale | length > 0
+            - not ansible_check_mode
+          block:
+            - name: Create the backup directory
+              ansible.builtin.file:
+                path: "{{ oci_nsg_backup_dir }}"
+                state: directory
+                mode: "0700"
+              run_once: true
+
+            - name: Save the current rules
+              ansible.builtin.copy:
+                content: "{{ _oci_nsg_current.network_security_group_security_rules | to_nice_json }}"
+                dest: >-
+                  {{ oci_nsg_backup_dir }}/{{ _oci_nsg_display_name }}-{{
+                  now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}.json
+                mode: "0600"
+              run_once: true
+
+        # Add before removing, so a changed rule never leaves a gap. API limit: 25 per call.
+        - name: Add missing rules
+          oracle.oci.oci_network_security_group_security_rule_actions:
+            network_security_group_id: "{{ _oci_nsg_id }}"
+            action: add
+            security_rules: "{{ item }}"
+          loop: "{{ _oci_nsg_plan.add | batch(25) | list }}"
+          loop_control:
+            label: "{{ item | length }} rule(s)"
+          when: _oci_nsg_id | length > 0
+          run_once: true
+
+        - name: Delete undeclared rules
+          oracle.oci.oci_network_security_group_security_rule_actions:
+            network_security_group_id: "{{ _oci_nsg_id }}"
+            action: remove
+            security_rule_ids: "{{ item }}"
+          loop: "{{ _oci_nsg_plan.stale | map(attribute='id') | batch(25) | list }}"
+          loop_control:
+            label: "{{ item | length }} rule(s)"
+          when:
+            - oci_nsg_purge | bool
+            - _oci_nsg_id | length > 0
+          run_once: true
+
+    - name: Read the VNIC's NSG membership
+      oracle.oci.oci_network_vnic_facts:
+        vnic_id: "{{ oci_vnic_id }}"
+      register: _oci_nsg_vnic
+      check_mode: false
+
+    - name: Attach or detach this host
+      when: _oci_nsg_id | length > 0
+      vars:
+        _oci_current: "{{ _oci_nsg_vnic.vnic.nsg_ids | default([], true) }}"
+        _oci_desired: >-
+          {{ _oci_current | union([_oci_nsg_id]) if oci_nsg_state == 'present'
+             else _oci_current | difference([_oci_nsg_id]) }}
+      block:
+        - name: Assert the VNIC stays within the 5 NSG limit
+          ansible.builtin.assert:
+            that: _oci_desired | length <= 5
+            fail_msg: "{{ inventory_hostname }} would exceed 5 NSGs on its VNIC."
+            quiet: true
+
+        - name: Update VNIC membership
+          oracle.oci.oci_network_vnic:
+            vnic_id: "{{ oci_vnic_id }}"
+            nsg_ids: "{{ _oci_desired }}"
+          when: (_oci_desired | sort) != (_oci_current | sort)

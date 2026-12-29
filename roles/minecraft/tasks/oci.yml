@@ -1,0 +1,7 @@
+---
+- name: OCI network rules for Minecraft
+  ansible.builtin.include_role:
+    name: oci_nsg
+  vars:
+    oci_nsg_name: minecraft
+    oci_nsg_rules: "{{ minecraft_nsg_rules }}"

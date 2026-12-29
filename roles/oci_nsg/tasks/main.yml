@@ -1,0 +1,5 @@
+---
+# Non-OCI hosts (other VPS) in the same group are ignored.
+- name: Reconcile the NSG for OCI hosts
+  ansible.builtin.include_tasks: reconcile.yml
+  when: oci_vnic_id is defined

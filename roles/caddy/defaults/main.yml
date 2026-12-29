@@ -1,0 +1,4 @@
+---
+caddy_nsg_rules:
+  - {direction: ingress, protocol: tcp, port: 80, cidr: 0.0.0.0/0, description: Caddy HTTP}
+  - {direction: ingress, protocol: tcp, port: 443, cidr: 0.0.0.0/0, description: Caddy HTTPS}

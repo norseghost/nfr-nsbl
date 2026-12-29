@@ -46,3 +46,34 @@ Ansible playbooks to set up my local and remote IT infrastructure
 - [ ] CI/CD pipeline
     - [ ] A local git server (Forgejo probably)
     - [ ] A CI/CD runner. More research is needed
+
+# OCI inventory and firewall
+
+OCI hosts come from `hosts.oci.yml`. Services declare their ports in `<role>_nsg_rules`,
+and `roles/oci_nsg` keeps one Network Security Group per service.
+
+```bash
+# into the same Python environment that runs ansible
+python -m pip install -r requirements.txt
+ansible-galaxy collection install -r requirements.yml
+
+ansible-inventory --graph vps                  # read-only
+ansible-playbook oci-firewall.yml --check      # plan
+ansible-playbook oci-firewall.yml              # apply (adds only)
+```
+
+- Undeclared rules are reported, and deleted only with `-e oci_nsg_purge=true`
+  (a JSON backup lands in `.nsg-backups/`).
+- Detach a host from a service's NSG with `oci_nsg_state: absent`.
+- NSGs add to the subnet's security list. A port allowed there stays open.
+- Oracle advises against UFW on its Ubuntu images; `harden` and `caddy` still enable it.
+- A dedicated (non-admin) API user needs:
+
+```
+Allow group ansible to inspect compartments in tenancy
+Allow group ansible to read instance-family in tenancy
+Allow group ansible to read virtual-network-family in tenancy
+Allow group ansible to manage network-security-groups in tenancy
+Allow group ansible to manage vcns in tenancy where request.operation = 'CreateNetworkSecurityGroup'
+Allow group ansible to use vnics in tenancy
+```

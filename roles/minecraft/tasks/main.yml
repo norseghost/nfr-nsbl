@@ -250,3 +250,6 @@
       {{ minecraft_compose.containers | selectattr("Service", "equalto", "velocity") | first }}
     copyparty: >-
       {{ minecraft_compose.containers | selectattr("Service", "equalto", "copyparty") | first }}
+
+- name: Open OCI ports
+  ansible.builtin.import_tasks: oci.yml

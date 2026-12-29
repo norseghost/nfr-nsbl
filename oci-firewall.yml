@@ -1,0 +1,19 @@
+---
+# OCI NSG rules only: no SSH and no service changes. Preview with --check.
+- name: OCI network rules for Caddy
+  hosts: oci
+  gather_facts: false
+  tasks:
+    - name: Caddy NSG
+      ansible.builtin.include_role:
+        name: caddy
+        tasks_from: oci
+
+- name: OCI network rules for Minecraft
+  hosts: trym  # the address in minecraft_ipv4
+  gather_facts: false
+  tasks:
+    - name: Minecraft NSG
+      ansible.builtin.include_role:
+        name: minecraft
+        tasks_from: oci

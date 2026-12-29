@@ -28,3 +28,8 @@ minecraft_ports:
   bedrock: 19132
   bedrock_servers: 19133-19140
   servers: 25566-25600
+# Only the ports players hit directly; crafty and copyparty sit behind Caddy
+minecraft_nsg_rules:
+  - {direction: ingress, protocol: tcp, port: "{{ minecraft_ports.proxy }}", cidr: 0.0.0.0/0, description: Minecraft Java}
+  - {direction: ingress, protocol: udp, port: "{{ minecraft_ports.voice }}", cidr: 0.0.0.0/0, description: Minecraft voice}
+  - {direction: ingress, protocol: udp, port: "{{ minecraft_ports.bedrock }}", cidr: 0.0.0.0/0, description: Minecraft Bedrock}

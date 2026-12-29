@@ -1,0 +1,7 @@
+---
+- name: OCI network rules for Caddy
+  ansible.builtin.include_role:
+    name: oci_nsg
+  vars:
+    oci_nsg_name: caddy
+    oci_nsg_rules: "{{ caddy_nsg_rules }}"

@@ -73,3 +73,6 @@
     name: caddy
     enabled: true
     state: started
+
+- name: Open OCI ports
+  ansible.builtin.import_tasks: oci.yml
