@@ -14,3 +14,6 @@ ntfy_dirs:
   - /etc/ntfy
   - /etc/ntfy/templates
   - /var/lib/ntfy
+# Topic access for non-admin users, as "user:topic:permission" with permission one of
+# read-only, write-only, read-write. Every user named here must exist in ntfy_users (vault).
+ntfy_access: []

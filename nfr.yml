@@ -36,6 +36,24 @@
 #   roles:
 #     - unraid
 #
+# - name: Monitoring server
+#   hosts: monitoring_server
+#   gather_facts: true
+#   roles:
+#     - role: docker
+#       when: not host.is_unraid
+#     - monitoring_server
+#
+# # After the server: every agent checks that its data arrives there
+# - name: Monitoring agents
+#   hosts: all
+#   gather_facts: true
+#   roles:
+#     # Unraid ships docker itself. Compose comes from the Compose Manager plugin
+#     - role: docker
+#       when: not host.is_unraid
+#     - monitoring_agent
+#
 - name: Set up server nodes
   hosts:
     - mimer

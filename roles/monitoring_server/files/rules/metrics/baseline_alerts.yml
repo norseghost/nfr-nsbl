@@ -1,0 +1,53 @@
+# Alert when a host strays from its own usual for this hour of the week, by more than
+# four standard deviations AND more than an absolute floor (steady hosts have tiny spreads,
+# so a deviation alone would fire on noise). Only installed when
+# monitoring_server_baseline_alerts is true.
+groups:
+  - name: baseline_alerts
+    interval: 5m
+    rules:
+      - alert: HostCpuUnusual
+        expr: |
+          abs(host:cpu_busy:ratio_1h - host:cpu_busy:ratio_1h:wk_mean) > 4 * host:cpu_busy:ratio_1h:wk_stddev
+          and abs(host:cpu_busy:ratio_1h - host:cpu_busy:ratio_1h:wk_mean) > 0.2
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: cpu use is {{ $value | humanizePercentage }} away from the usual for this hour of the week"
+      - alert: HostIowaitUnusual
+        expr: |
+          abs(host:iowait:ratio_1h - host:iowait:ratio_1h:wk_mean) > 4 * host:iowait:ratio_1h:wk_stddev
+          and abs(host:iowait:ratio_1h - host:iowait:ratio_1h:wk_mean) > 0.1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: i/o wait is {{ $value | humanizePercentage }} away from the usual for this hour of the week"
+      - alert: HostMemoryUnusual
+        expr: |
+          abs(host:mem_used:ratio_1h - host:mem_used:ratio_1h:wk_mean) > 4 * host:mem_used:ratio_1h:wk_stddev
+          and abs(host:mem_used:ratio_1h - host:mem_used:ratio_1h:wk_mean) > 0.15
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: memory use is {{ $value | humanizePercentage }} away from the usual for this hour of the week"
+      - alert: HostUpstreamTrafficUnusual
+        expr: |
+          abs(host:net_tx_bytes:rate_1h - host:net_tx_bytes:rate_1h:wk_mean) > 4 * host:net_tx_bytes:rate_1h:wk_stddev
+          and abs(host:net_tx_bytes:rate_1h - host:net_tx_bytes:rate_1h:wk_mean) > 2e+06
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: upstream traffic is {{ $value | humanize1024 }}B/s away from the usual for this hour of the week"
+      - alert: HostDownstreamTrafficUnusual
+        expr: |
+          abs(host:net_rx_bytes:rate_1h - host:net_rx_bytes:rate_1h:wk_mean) > 4 * host:net_rx_bytes:rate_1h:wk_stddev
+          and abs(host:net_rx_bytes:rate_1h - host:net_rx_bytes:rate_1h:wk_mean) > 5e+06
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: downstream traffic is {{ $value | humanize1024 }}B/s away from the usual for this hour of the week"

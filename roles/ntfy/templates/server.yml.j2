@@ -7,9 +7,15 @@ auth-users:
 {% for user in ntfy_users %}
   - "{{ user.username }}:{{ user.hash }}:{{ user.role }}"
 {% endfor %}
+{% if ntfy_access | length > 0 %}
+auth-access:
+{% for rule in ntfy_access %}
+  - "{{ rule }}"
+{% endfor %}
+{% endif %}
 behind-proxy: true
 proxy-forwarded-header: "X-Forwarded-For"
-template-dir: "/etc/ntfy/templates
+template-dir: "/etc/ntfy/templates"
 # iOS users:
 #   If you use the iOS ntfy app, you MUST configure this to receive timely notifications. You'll like want this:
 upstream-base-url: "https://ntfy.sh"
@@ -25,5 +31,5 @@ enable-reservations: true
 # Web Push Settings
 web-push-public-key: "{{ ntfy_web_pubkey }}"
 web-push-private-key: "{{ ntfy_web_key }}"
-web-push-email-address: "{{ ntfy_web_email }}
-web-push-file: /var/cache/ntfy/webpush.db"
+web-push-email-address: "{{ ntfy_web_email }}"
+web-push-file: /var/cache/ntfy/webpush.db

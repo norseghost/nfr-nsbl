@@ -36,7 +36,11 @@ Ansible playbooks to set up my local and remote IT infrastructure
     - [ ] Install copyparty for read only recovery
         - [ ] photos can be browsed
 - [ ] Monitoring
-    - [ ] Grafana/Prometheus/alloy probably
+    - [x] VictoriaMetrics/VictoriaLogs/Grafana/vmalert on one home docker host (`monitoring_server`)
+    - [x] vmagent, node_exporter, vector (+ smartctl, cAdvisor) on every host (`monitoring_agent`)
+    - [ ] OPNsense: node_exporter plugin, API user, remote syslog (see roles/monitoring_server/README.md)
+    - [ ] Unraid: remote syslog, Compose Manager plugin
+    - [ ] Backup age metric from btrbk
 - [x] Notifications
     - [x] ntfy.sh
     - [ ] Add drop in templates etc from other hosts

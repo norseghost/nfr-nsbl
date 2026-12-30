@@ -1,0 +1,25 @@
+---
+# Rules are read on demand, no restart needed
+- name: Reload vmalert
+  ansible.builtin.uri:
+    url: "http://{{ monitoring.server_local_addr }}:{{ item }}/-/reload"
+    method: POST
+    status_code: [200, 204]
+  loop:
+    - "{{ monitoring.ports.vmalert_metrics }}"
+    - "{{ monitoring.ports.vmalert_logs }}"
+  listen: "reload vmalert"
+
+- name: Restart alertmanager
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_server_base_dir }}"
+    services: [alertmanager]
+    state: restarted
+  listen: "restart alertmanager"
+
+- name: Restart grafana
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_server_base_dir }}"
+    services: [grafana]
+    state: restarted
+  listen: "restart grafana"

@@ -1,0 +1,90 @@
+# Mean and spread of each input at this same time of week over the four previous weeks.
+# A series only exists once four weeks of history do, which keeps the alerts quiet until
+# then. Mean first, spread in its own group because it reads the mean.
+groups:
+  - name: baseline_mean
+    interval: 5m
+    rules:
+      - record: host:cpu_busy:ratio_1h:wk_mean
+        expr: |
+          (
+              host:cpu_busy:ratio_1h offset 1w
+            + host:cpu_busy:ratio_1h offset 2w
+            + host:cpu_busy:ratio_1h offset 3w
+            + host:cpu_busy:ratio_1h offset 4w
+          ) / 4
+      - record: host:iowait:ratio_1h:wk_mean
+        expr: |
+          (
+              host:iowait:ratio_1h offset 1w
+            + host:iowait:ratio_1h offset 2w
+            + host:iowait:ratio_1h offset 3w
+            + host:iowait:ratio_1h offset 4w
+          ) / 4
+      - record: host:mem_used:ratio_1h:wk_mean
+        expr: |
+          (
+              host:mem_used:ratio_1h offset 1w
+            + host:mem_used:ratio_1h offset 2w
+            + host:mem_used:ratio_1h offset 3w
+            + host:mem_used:ratio_1h offset 4w
+          ) / 4
+      - record: host:net_tx_bytes:rate_1h:wk_mean
+        expr: |
+          (
+              host:net_tx_bytes:rate_1h offset 1w
+            + host:net_tx_bytes:rate_1h offset 2w
+            + host:net_tx_bytes:rate_1h offset 3w
+            + host:net_tx_bytes:rate_1h offset 4w
+          ) / 4
+      - record: host:net_rx_bytes:rate_1h:wk_mean
+        expr: |
+          (
+              host:net_rx_bytes:rate_1h offset 1w
+            + host:net_rx_bytes:rate_1h offset 2w
+            + host:net_rx_bytes:rate_1h offset 3w
+            + host:net_rx_bytes:rate_1h offset 4w
+          ) / 4
+  - name: baseline_spread
+    interval: 5m
+    rules:
+      - record: host:cpu_busy:ratio_1h:wk_stddev
+        expr: |
+          sqrt((
+              (host:cpu_busy:ratio_1h offset 1w - host:cpu_busy:ratio_1h:wk_mean) ^ 2
+            + (host:cpu_busy:ratio_1h offset 2w - host:cpu_busy:ratio_1h:wk_mean) ^ 2
+            + (host:cpu_busy:ratio_1h offset 3w - host:cpu_busy:ratio_1h:wk_mean) ^ 2
+            + (host:cpu_busy:ratio_1h offset 4w - host:cpu_busy:ratio_1h:wk_mean) ^ 2
+          ) / 4)
+      - record: host:iowait:ratio_1h:wk_stddev
+        expr: |
+          sqrt((
+              (host:iowait:ratio_1h offset 1w - host:iowait:ratio_1h:wk_mean) ^ 2
+            + (host:iowait:ratio_1h offset 2w - host:iowait:ratio_1h:wk_mean) ^ 2
+            + (host:iowait:ratio_1h offset 3w - host:iowait:ratio_1h:wk_mean) ^ 2
+            + (host:iowait:ratio_1h offset 4w - host:iowait:ratio_1h:wk_mean) ^ 2
+          ) / 4)
+      - record: host:mem_used:ratio_1h:wk_stddev
+        expr: |
+          sqrt((
+              (host:mem_used:ratio_1h offset 1w - host:mem_used:ratio_1h:wk_mean) ^ 2
+            + (host:mem_used:ratio_1h offset 2w - host:mem_used:ratio_1h:wk_mean) ^ 2
+            + (host:mem_used:ratio_1h offset 3w - host:mem_used:ratio_1h:wk_mean) ^ 2
+            + (host:mem_used:ratio_1h offset 4w - host:mem_used:ratio_1h:wk_mean) ^ 2
+          ) / 4)
+      - record: host:net_tx_bytes:rate_1h:wk_stddev
+        expr: |
+          sqrt((
+              (host:net_tx_bytes:rate_1h offset 1w - host:net_tx_bytes:rate_1h:wk_mean) ^ 2
+            + (host:net_tx_bytes:rate_1h offset 2w - host:net_tx_bytes:rate_1h:wk_mean) ^ 2
+            + (host:net_tx_bytes:rate_1h offset 3w - host:net_tx_bytes:rate_1h:wk_mean) ^ 2
+            + (host:net_tx_bytes:rate_1h offset 4w - host:net_tx_bytes:rate_1h:wk_mean) ^ 2
+          ) / 4)
+      - record: host:net_rx_bytes:rate_1h:wk_stddev
+        expr: |
+          sqrt((
+              (host:net_rx_bytes:rate_1h offset 1w - host:net_rx_bytes:rate_1h:wk_mean) ^ 2
+            + (host:net_rx_bytes:rate_1h offset 2w - host:net_rx_bytes:rate_1h:wk_mean) ^ 2
+            + (host:net_rx_bytes:rate_1h offset 3w - host:net_rx_bytes:rate_1h:wk_mean) ^ 2
+            + (host:net_rx_bytes:rate_1h offset 4w - host:net_rx_bytes:rate_1h:wk_mean) ^ 2
+          ) / 4)

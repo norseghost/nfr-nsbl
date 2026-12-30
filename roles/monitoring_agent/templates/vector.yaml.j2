@@ -1,0 +1,97 @@
+# Ships logs to VictoriaLogs and exposes its own health as metrics.
+data_dir: /var/lib/vector
+
+sources:
+  internal:
+    type: internal_metrics
+    tags:
+      # its own `host` tag (the OS hostname) would clash with the host label we add
+      host_key: vector_host
+{% if monitoring_agent_log_docker %}
+
+  docker:
+    type: docker_logs
+{% endif %}
+{% if monitoring_agent_log_journald %}
+
+  journald:
+    type: journald
+    # The journalctl inside the image is Debian's and may be older than the
+    # host's: it can only read the current boot
+    current_boot_only: true
+{% endif %}
+{% if monitoring_agent_log_dirs_present | length > 0 %}
+
+  files:
+    type: file
+    # Don't replay old log files the first time a host is enrolled
+    read_from: end
+    include:
+{% for dir in monitoring_agent_log_dirs_present %}
+      - "{{ dir }}/*.log"
+{% endfor %}
+{% endif %}
+
+transforms:
+  normalize:
+    type: remap
+    inputs:
+{% if monitoring_agent_log_docker %}
+      - docker
+{% endif %}
+{% if monitoring_agent_log_journald %}
+      - journald
+{% endif %}
+{% if monitoring_agent_log_dirs_present | length > 0 %}
+      - files
+{% endif %}
+    source: |
+      # Same label as the metrics, so `{host="trym"}` means the same thing in both
+      .host = "{{ inventory_hostname }}"
+      .site = "{{ monitoring_agent_site }}"
+      .source = .source_type
+
+      if .source_type == "docker_logs" {
+        .service = .container_name
+        .compose_project = .label."com.docker.compose.project"
+        .compose_service = .label."com.docker.compose.service"
+        del(.label)
+      } else if .source_type == "journald" {
+        .service = string(.SYSLOG_IDENTIFIER) ?? string(._SYSTEMD_UNIT) ?? "journald"
+        # to_int(null) is 0, which would read as "emerg"
+        .level = if is_null(.PRIORITY) { "info" } else { to_syslog_level(to_int(.PRIORITY) ?? 6) ?? "info" }
+      } else {
+        .service = replace(string(.file) ?? "file", r'^.*/', "")
+        # Caddy writes JSON: lift its fields so they can be filtered on
+        parsed, err = parse_json(.message)
+        if err == null && is_object(parsed) {
+          .message = string(parsed.msg) ?? .message
+          # existing fields win, so a log line cannot override host or service
+          . = merge(object!(parsed), .)
+        }
+      }
+
+sinks:
+  victorialogs:
+    type: elasticsearch
+    inputs: [normalize]
+    endpoints:
+      - http://{{ monitoring.server_fqdn }}:{{ monitoring.ports.victoria_logs }}/insert/elasticsearch/
+    api_version: v8
+    compression: gzip
+    healthcheck:
+      enabled: false
+    query:
+      _msg_field: message
+      _time_field: timestamp
+      _stream_fields: host,service,source
+    # Logs queue up on disk while the server or the link is down
+    buffer:
+      type: disk
+      max_size: {{ monitoring_agent_vector_disk_buffer_bytes }}
+      when_full: block
+
+  metrics:
+    type: prometheus_exporter
+    inputs: [internal]
+    address: 127.0.0.1:{{ monitoring_agent_ports.vector }}

@@ -1,0 +1,57 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: ntfy
+  group_by: [alertname, host]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    # Heartbeat for the dead man's switch, never for a human
+    - matchers: [alertname="Watchdog"]
+      receiver: {{ 'watchdog' if monitoring_server_watchdog_url | length > 0 else 'blackhole' }}
+      group_wait: 0s
+      group_interval: 5m
+      repeat_interval: 5m
+
+inhibit_rules:
+  # A host that stopped reporting explains the noise from its other alerts
+  - source_matchers: [alertname="HostMetricsMissing"]
+    target_matchers: [severity=~"warning|info"]
+    equal: [host]
+
+receivers:
+  - name: blackhole
+{% if monitoring_server_watchdog_url | length > 0 %}
+  - name: watchdog
+    webhook_configs:
+      - url: "{{ monitoring_server_watchdog_url }}"
+        send_resolved: false
+{% endif %}
+  # ntfy's JSON publish API takes the topic in the body, so post to the root
+  - name: ntfy
+    webhook_configs:
+      - url: "{{ monitoring_server_ntfy.url }}/"
+        send_resolved: true
+        http_config:
+          basic_auth:
+            username: "{{ monitoring_server_ntfy.user }}"
+            password_file: /etc/alertmanager/secrets/ntfy_password
+        payload:
+          topic: "{{ monitoring_server_ntfy.topic }}"
+{% raw %}
+          # Alertmanager renders each value, then parses the result as YAML and only keeps
+          # the parsed form when it is not a plain string. So:
+          #  - the title avoids "CRITICAL: name", which would become a map
+          #  - the message opens with a colon-free header line: a line with ": " further
+          #    down then makes it invalid YAML, which falls back to the literal text
+          #  - tags is written as a YAML list on purpose
+          title: '{{ if eq .Status "resolved" }}RESOLVED{{ else }}{{ .CommonLabels.severity | toUpper }}{{ end }} - {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} ({{ . }}){{ end }}'
+          message: |-
+            {{ len .Alerts.Firing }} firing, {{ len .Alerts.Resolved }} resolved
+            {{ range .Alerts }}{{ .Annotations.summary }}
+            {{ end }}
+          priority: '{{ if eq .Status "resolved" }}2{{ else if eq .CommonLabels.severity "critical" }}5{{ else if eq .CommonLabels.severity "warning" }}3{{ else }}2{{ end }}'
+          tags: '[{{ if eq .Status "resolved" }}white_check_mark{{ else if eq .CommonLabels.severity "critical" }}rotating_light{{ else }}warning{{ end }}]'
+{% endraw %}

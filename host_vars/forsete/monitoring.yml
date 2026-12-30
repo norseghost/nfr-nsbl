@@ -1,0 +1,7 @@
+---
+# Runs headscale and ntfy natively, nothing in docker worth a cAdvisor
+monitoring_agent_cadvisor: false
+monitoring_agent_extra_scrapes:
+  # metrics_listen_addr in the headscale config template; node counts, API requests, ...
+  - job: headscale
+    targets: ["127.0.0.1:9090"]

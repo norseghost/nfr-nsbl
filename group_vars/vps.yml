@@ -1,0 +1,4 @@
+---
+# Every VPS runs caddy, which logs to files
+monitoring_agent_log_dirs:
+  - /var/log/caddy

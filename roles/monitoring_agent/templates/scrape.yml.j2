@@ -1,0 +1,60 @@
+# Scrape config for the local vmagent. Everything is on loopback.
+#
+# The host/site labels sit on every target rather than in global.external_labels:
+# external labels win over target labels, which would stop a job (OPNsense, scraped
+# from the server's own agent) from being labelled with its own host.
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+
+scrape_configs:
+  - job_name: node
+    static_configs:
+      - targets: ["127.0.0.1:{{ monitoring_agent_ports.node_exporter }}"]
+        labels: {{ monitoring_agent_labels | combine({'instance': inventory_hostname}) | to_json }}
+
+  - job_name: vmagent
+    static_configs:
+      - targets: ["127.0.0.1:{{ monitoring_agent_ports.vmagent }}"]
+        labels: {{ monitoring_agent_labels | combine({'instance': inventory_hostname}) | to_json }}
+{% if monitoring_agent_logs %}
+
+  - job_name: vector
+    static_configs:
+      - targets: ["127.0.0.1:{{ monitoring_agent_ports.vector }}"]
+        labels: {{ monitoring_agent_labels | combine({'instance': inventory_hostname}) | to_json }}
+{% endif %}
+{% if monitoring_agent_cadvisor %}
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["127.0.0.1:{{ monitoring_agent_ports.cadvisor }}"]
+        labels: {{ monitoring_agent_labels | combine({'instance': inventory_hostname}) | to_json }}
+{% endif %}
+{% if monitoring_agent_smartctl %}
+
+  # Each scrape runs smartctl against every disk, so go gently
+  - job_name: smartctl
+    scrape_interval: 2m
+    scrape_timeout: 60s
+    static_configs:
+      - targets: ["127.0.0.1:{{ monitoring_agent_ports.smartctl_exporter }}"]
+        labels: {{ monitoring_agent_labels | combine({'instance': inventory_hostname}) | to_json }}
+{% endif %}
+{% for scrape in monitoring_agent_extra_scrapes %}
+
+  - job_name: {{ scrape.job }}
+{% if scrape.metrics_path is defined %}
+    metrics_path: {{ scrape.metrics_path }}
+{% endif %}
+{% if scrape.scrape_interval is defined %}
+    scrape_interval: {{ scrape.scrape_interval }}
+{% endif %}
+    static_configs:
+      - targets: {{ scrape.targets | to_json }}
+        # a job's own labels (host: opnsense) replace the defaults. Jobs with several
+        # targets keep the address as instance, or their series would collide
+        labels: {{ monitoring_agent_labels
+          | combine({'instance': inventory_hostname} if scrape.targets | length == 1 else {})
+          | combine(scrape.labels | default({})) | to_json }}
+{% endfor %}

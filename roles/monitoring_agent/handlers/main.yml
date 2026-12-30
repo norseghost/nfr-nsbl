@@ -1,0 +1,7 @@
+---
+# Config files are bind mounts, so compose can't see that they changed
+- name: Restart monitoring agent
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_agent_base_dir }}"
+    state: restarted
+  listen: "restart monitoring agent"

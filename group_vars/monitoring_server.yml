@@ -1,0 +1,24 @@
+---
+# The server host monitors itself and the things only it can reach.
+# Same agent role as every other host, plus these extra scrape jobs.
+
+# OPNsense, as a firewall appliance with no docker
+monitoring_server_opnsense: false # true once the plugin and API user below exist
+monitoring_server_opnsense_address: "{{ lan_dns_server }}"
+# Needs in the vault: monitoring_opnsense_api_key, monitoring_opnsense_api_secret
+
+monitoring_agent_extra_scrapes: >-
+  {{
+    [
+      { 'job': 'victoria-metrics', 'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.victoria_metrics] },
+      { 'job': 'victoria-logs',    'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.victoria_logs] },
+      { 'job': 'vmalert-metrics',  'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.vmalert_metrics], 'metrics_path': '/metrics' },
+      { 'job': 'vmalert-logs',     'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.vmalert_logs] },
+      { 'job': 'alertmanager',     'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.alertmanager] },
+      { 'job': 'grafana',          'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.grafana] },
+    ]
+    + ([
+      { 'job': 'opnsense-node', 'targets': [monitoring_server_opnsense_address ~ ':9100'], 'labels': { 'host': 'opnsense', 'instance': 'opnsense', 'site': 'home' } },
+      { 'job': 'opnsense', 'targets': [monitoring.server_local_addr ~ ':' ~ monitoring.ports.opnsense_exporter], 'labels': { 'host': 'opnsense', 'instance': 'opnsense', 'site': 'home' } },
+    ] if monitoring_server_opnsense else [])
+  }}

@@ -1,0 +1,68 @@
+---
+# Where the project lives. Unraid's root filesystem is RAM, so it has to be
+# on the array/cache.
+monitoring_agent_parent_dir: "{{ '/mnt/user/appdata' if host.is_unraid else '/srv' }}"
+monitoring_agent_base_dir: "{{ monitoring_agent_parent_dir }}/monitoring-agent"
+monitoring_agent_dirs:
+  config: "{{ monitoring_agent_base_dir }}/config"
+  vmagent: "{{ monitoring_agent_base_dir }}/vmagent"
+  vector: "{{ monitoring_agent_base_dir }}/vector"
+  # Drop `*.prom` files in here (backup age, Unraid array state, ...)
+  textfile: "{{ monitoring_agent_base_dir }}/textfile"
+
+# Pinned on purpose: bump by hand, look at the changelog first
+monitoring_agent_images:
+  node_exporter: quay.io/prometheus/node-exporter:v1.13.1
+  vmagent: victoriametrics/vmagent:v1.158.0
+  vector: timberio/vector:0.64.0-debian
+  smartctl_exporter: quay.io/prometheuscommunity/smartctl-exporter:v0.15.0
+  cadvisor: ghcr.io/google/cadvisor:v0.61.1
+
+# Components. node_exporter, vmagent are always on
+monitoring_agent_smartctl: false # real disks only, off for VPS/OCI. See group_vars/local.yml
+monitoring_agent_cadvisor: true
+monitoring_agent_logs: true # vector -> victoria-logs
+monitoring_agent_systemd_collector: "{{ not host.is_unraid }}"
+
+# Log sources for vector
+monitoring_agent_log_journald: "{{ not host.is_unraid }}"
+monitoring_agent_log_docker: true
+# Directories whose *.log files get shipped, e.g. [/var/log/caddy]. Missing ones are skipped
+monitoring_agent_log_dirs: []
+
+# Every exporter listens on loopback only; vmagent scrapes it and pushes out.
+# cAdvisor moved off 8080 which everything else wants.
+monitoring_agent_ports:
+  node_exporter: 9100
+  smartctl_exporter: 9633
+  cadvisor: 8081
+  vmagent: 8429
+  vector: 9598
+
+# Extra scrape jobs, e.g. in host_vars/forsete/monitoring.yml
+#   monitoring_agent_extra_scrapes:
+#     - job: headscale
+#       targets: ["127.0.0.1:9090"]
+monitoring_agent_extra_scrapes: []
+
+# Labels attached to every series from this host
+monitoring_agent_site: >-
+  {{ 'home' if inventory_hostname in groups['local'] | default([])
+     else 'oci' if inventory_hostname in groups['oci'] | default([])
+     else 'vps' }}
+monitoring_agent_labels:
+  host: "{{ inventory_hostname }}"
+  site: "{{ monitoring_agent_site }}"
+
+monitoring_agent_vmagent_disk_buffer: 2GiB
+monitoring_agent_vector_disk_buffer_bytes: 1073741824
+
+monitoring_agent_services: >-
+  {{ ['node-exporter', 'vmagent']
+     + (['vector'] if monitoring_agent_logs else [])
+     + (['smartctl-exporter'] if monitoring_agent_smartctl else [])
+     + (['cadvisor'] if monitoring_agent_cadvisor else []) }}
+
+# Filled in by tasks: which of the journal and log directories exist on this host
+monitoring_agent_journal_mounts: []
+monitoring_agent_log_dirs_present: []

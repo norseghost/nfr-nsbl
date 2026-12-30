@@ -4,7 +4,7 @@
     zone: "{{ ntfy_domain }}"
     record: "{{ ntfy_subdomain }}"
     type: A
-    value: "{{ ipv4_addr }}"
+    value: "{{ ipv4_addr | default(ntfy_ipv4) }}"
     api_token: "{{ cloudflare.api_token }}"
 
 - name: Add ntfy repository

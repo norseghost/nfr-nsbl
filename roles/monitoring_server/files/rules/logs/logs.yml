@@ -1,0 +1,40 @@
+# LogsQL rules, evaluated by vmalert-logs against VictoriaLogs. Logs from the agents use
+# the fields host/service; syslog from OPNsense and Unraid arrives as hostname/app_name,
+# so both are matched and both are grouped on.
+groups:
+  - name: logs
+    interval: 1m
+    rules:
+      - alert: SshAuthFailureBurst
+        expr: >-
+          _time:5m (service:~"^sshd" OR app_name:~"^sshd")
+          ("Failed password" OR "Invalid user" OR "authentication failure")
+          | stats by (host, hostname) count() as failures
+          | filter failures:>20
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}{{ $labels.hostname }}: {{ $value }} failed SSH logins in 5 minutes"
+
+      - alert: KernelDiskErrors
+        expr: >-
+          _time:10m (service:=kernel OR app_name:=kernel)
+          ("I/O error" OR "blk_update_request" OR "Medium Error" OR "EXT4-fs error" OR "BTRFS error")
+          | stats by (host, hostname) count() as errors
+          | filter errors:>0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.host }}{{ $labels.hostname }}: {{ $value }} kernel disk errors in 10 minutes"
+
+      # The threshold is a starting point: look at the firewall dashboard for a few weeks
+      # and set it above what the internet normally throws at the WAN.
+      - alert: FirewallBlockSpike
+        expr: >-
+          _time:5m app_name:=filterlog "block"
+          | stats count() as blocks
+          | filter blocks:>5000
+        labels:
+          severity: warning
+        annotations:
+          summary: "OPNsense blocked {{ $value }} packets in 5 minutes"

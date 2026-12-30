@@ -1,0 +1,68 @@
+---
+# Unraid's root filesystem is RAM, so data has to live on the array/cache
+monitoring_server_parent_dir: "{{ '/mnt/user/appdata' if host.is_unraid else '/srv' }}"
+monitoring_server_base_dir: "{{ monitoring_server_parent_dir }}/monitoring"
+monitoring_server_dirs:
+  victoria_metrics: "{{ monitoring_server_base_dir }}/victoria-metrics"
+  victoria_logs: "{{ monitoring_server_base_dir }}/victoria-logs"
+  grafana: "{{ monitoring_server_base_dir }}/grafana"
+  alertmanager: "{{ monitoring_server_base_dir }}/alertmanager"
+  config: "{{ monitoring_server_base_dir }}/config"
+  rules: "{{ monitoring_server_base_dir }}/rules"
+  dashboards: "{{ monitoring_server_base_dir }}/dashboards"
+  secrets: "{{ monitoring_server_base_dir }}/secrets"
+
+# Pinned on purpose: bump by hand, look at the changelog first.
+# vmalert is released in lockstep with victoria-metrics.
+monitoring_server_images:
+  victoria_metrics: victoriametrics/victoria-metrics:v1.158.0
+  vmalert: victoriametrics/vmalert:v1.158.0
+  victoria_logs: victoriametrics/victoria-logs:v1.56.0
+  alertmanager: quay.io/prometheus/alertmanager:v0.35.1
+  grafana: grafana/grafana:13.4.1
+  opnsense_exporter: ghcr.io/athennamind/opnsense-exporter:v0.0.23
+
+# Baselines need weeks of history (same hour, previous weeks), so keep a year of metrics
+monitoring_server_retention:
+  metrics: 1y
+  logs: 30d
+
+# RFC3164 syslog (Unraid, older OPNsense setups) carries no timezone
+monitoring_server_timezone: Europe/Copenhagen
+
+# Alerts go to a topic on the ntfy host. Alertmanager posts as its own user, which
+# needs write-only access to the topic (see ntfy_access in the ntfy role).
+monitoring_server_ntfy:
+  url: https://gjallar.h0g.in
+  topic: monitoring
+  user: alertmanager
+# Vault: monitoring_ntfy_password, monitoring_grafana_admin_password
+
+# Dead man's switch: the always-firing Watchdog alert is pinged here every 5 minutes,
+# and whatever sits at the other end (healthchecks.io, Uptime Kuma push monitor on the
+# VPS) alerts you when the pings stop. Empty disables it.
+monitoring_server_watchdog_url: ""
+
+# Hour-of-week z-score alerts. Recording rules always run so the history builds up;
+# switch the alerts on after 3-4 weeks, once the dashboards look sane.
+monitoring_server_baseline_alerts: false
+
+monitoring_server_opnsense: false
+# Vault when enabled: monitoring_opnsense_api_key, monitoring_opnsense_api_secret
+monitoring_server_opnsense_address: "{{ lan_dns_server }}"
+monitoring_server_opnsense_insecure: true # self-signed certificate on the OPNsense web UI
+
+monitoring_server_grafana_url: "http://{{ monitoring.server_fqdn }}:{{ monitoring.ports.grafana }}"
+monitoring_server_alertmanager_url: "http://{{ monitoring.server_fqdn }}:{{ monitoring.ports.alertmanager }}"
+
+# Fetched once from GitHub and never overwritten (get_url force=false), so a dashboard
+# edited in place stays put. Delete the file to fetch a fresh copy.
+monitoring_server_dashboards:
+  - name: node-exporter-full
+    url: https://raw.githubusercontent.com/rfmoz/grafana-dashboards/master/prometheus/node-exporter-full.json
+  - name: victoriametrics
+    url: https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/master/dashboards/victoriametrics.json
+  - name: vmagent
+    url: https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/master/dashboards/vmagent.json
+  - name: vmalert
+    url: https://raw.githubusercontent.com/VictoriaMetrics/VictoriaMetrics/master/dashboards/vmalert.json

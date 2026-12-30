@@ -1,0 +1,147 @@
+name: monitoring
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+{% set bind = monitoring.server_bind_addr %}
+services:
+  victoria-metrics:
+    image: {{ monitoring_server_images.victoria_metrics }}
+    container_name: victoria-metrics
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod={{ monitoring_server_retention.metrics }}
+      - -httpListenAddr=:8428
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.victoria_metrics }}:8428"
+    volumes:
+      - {{ monitoring_server_dirs.victoria_metrics }}:/storage
+
+  victoria-logs:
+    image: {{ monitoring_server_images.victoria_logs }}
+    container_name: victoria-logs
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - -storageDataPath=/vlogs
+      - -retentionPeriod={{ monitoring_server_retention.logs }}
+      - -httpListenAddr=:9428
+      # OPNsense and Unraid send syslog straight here
+      - -syslog.listenAddr.tcp=:5140
+      - -syslog.listenAddr.udp=:5140
+      - -syslog.timezone={{ monitoring_server_timezone }}
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.victoria_logs }}:9428"
+      - "{{ bind }}:{{ monitoring.ports.syslog }}:5140/tcp"
+      - "{{ bind }}:{{ monitoring.ports.syslog }}:5140/udp"
+    volumes:
+      - {{ monitoring_server_dirs.victoria_logs }}:/vlogs
+
+  vmalert-metrics:
+    image: {{ monitoring_server_images.vmalert }}
+    container_name: vmalert-metrics
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [victoria-metrics, alertmanager]
+    command:
+      - -httpListenAddr=:8880
+      - -rule=/rules/metrics/*.yml
+      - -datasource.url=http://victoria-metrics:8428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -remoteRead.url=http://victoria-metrics:8428
+      - -notifier.url=http://alertmanager:9093
+      - -external.url={{ monitoring_server_grafana_url }}
+      - -evaluationInterval=30s
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.vmalert_metrics }}:8880"
+    volumes:
+      - {{ monitoring_server_dirs.rules }}:/rules:ro
+
+  # Same binary, pointed at VictoriaLogs: rules are LogsQL, state still lands in VictoriaMetrics
+  vmalert-logs:
+    image: {{ monitoring_server_images.vmalert }}
+    container_name: vmalert-logs
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [victoria-logs, victoria-metrics, alertmanager]
+    command:
+      - -httpListenAddr=:8881
+      - -rule=/rules/logs/*.yml
+      - -rule.defaultRuleType=vlogs
+      - -datasource.url=http://victoria-logs:9428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -remoteRead.url=http://victoria-metrics:8428
+      - -notifier.url=http://alertmanager:9093
+      - -external.url={{ monitoring_server_grafana_url }}
+      - -evaluationInterval=1m
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.vmalert_logs }}:8881"
+    volumes:
+      - {{ monitoring_server_dirs.rules }}:/rules:ro
+
+  alertmanager:
+    image: {{ monitoring_server_images.alertmanager }}
+    container_name: alertmanager
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+      - --web.external-url={{ monitoring_server_alertmanager_url }}
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.alertmanager }}:9093"
+    volumes:
+      - {{ monitoring_server_dirs.config }}/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - {{ monitoring_server_dirs.secrets }}/ntfy_password:/etc/alertmanager/secrets/ntfy_password:ro
+      - {{ monitoring_server_dirs.alertmanager }}:/alertmanager
+
+  grafana:
+    image: {{ monitoring_server_images.grafana }}
+    container_name: grafana
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: {{ monitoring_grafana_admin_password | replace('$', '$$') | to_json }}
+      GF_SERVER_ROOT_URL: "{{ monitoring_server_grafana_url }}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # VictoriaLogs has no built-in Grafana datasource
+      GF_PLUGINS_PREINSTALL_SYNC: victoriametrics-logs-datasource
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.grafana }}:3000"
+    volumes:
+      - {{ monitoring_server_dirs.grafana }}:/var/lib/grafana
+      - {{ monitoring_server_dirs.config }}/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - {{ monitoring_server_dirs.config }}/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - {{ monitoring_server_dirs.dashboards }}:/var/lib/grafana-dashboards:ro
+{% if monitoring_server_opnsense %}
+
+  # Gateways, Unbound, DHCP, pf counters via the OPNsense API. Traffic and load come
+  # from the node_exporter plugin on the firewall itself, scraped separately.
+  opnsense-exporter:
+    image: {{ monitoring_server_images.opnsense_exporter }}
+    container_name: opnsense-exporter
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - --opnsense.protocol=https
+      - --opnsense.address={{ monitoring_server_opnsense_address }}
+{% if monitoring_server_opnsense_insecure %}
+      - --opnsense.insecure
+{% endif %}
+      - --exporter.instance-label=opnsense
+      - --web.listen-address=:8080
+    environment:
+      OPNSENSE_EXPORTER_OPS_API_KEY: {{ monitoring_opnsense_api_key | replace('$', '$$') | to_json }}
+      OPNSENSE_EXPORTER_OPS_API_SECRET: {{ monitoring_opnsense_api_secret | replace('$', '$$') | to_json }}
+    ports:
+      - "{{ bind }}:{{ monitoring.ports.opnsense_exporter }}:8080"
+{% endif %}

@@ -1,4 +1,9 @@
 ---
+- name: Restart ntfy
+  ansible.builtin.systemd:
+    name: ntfy
+    state: restarted
+
 - name: Reload Caddy
   ansible.builtin.systemd:
     name: caddy

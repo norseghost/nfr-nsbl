@@ -1,0 +1,123 @@
+name: monitoring-agent
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# Everything runs on the host network and listens on loopback only.
+# Nothing here is reachable from outside; vmagent and vector push out.
+services:
+  node-exporter:
+    image: {{ monitoring_agent_images.node_exporter }}
+    container_name: node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+{% if monitoring_agent_systemd_collector %}
+    # docker-default AppArmor denies D-Bus, which the systemd collector needs
+    security_opt:
+      - apparmor=unconfined
+{% endif %}
+    logging: *logging
+    command:
+      - --web.listen-address=127.0.0.1:{{ monitoring_agent_ports.node_exporter }}
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|var/lib/containers/.+)($|/)
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$
+{% if monitoring_agent_systemd_collector %}
+      - --collector.systemd
+      - --collector.systemd.unit-include=.+\.(service|timer)
+{% endif %}
+    volumes:
+      - /:/host:ro,rslave
+      - {{ monitoring_agent_dirs.textfile }}:/textfile:ro
+{% if monitoring_agent_systemd_collector %}
+      - /run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro
+{% endif %}
+
+  vmagent:
+    image: {{ monitoring_agent_images.vmagent }}
+    container_name: vmagent
+    restart: unless-stopped
+    network_mode: host
+    logging: *logging
+    command:
+      - -httpListenAddr=127.0.0.1:{{ monitoring_agent_ports.vmagent }}
+      - -promscrape.config=/etc/vmagent/scrape.yml
+      - -remoteWrite.url=http://{{ monitoring.server_fqdn }}:{{ monitoring.ports.victoria_metrics }}/api/v1/write
+      # Survives the server or the link being down; resumes where it stopped
+      - -remoteWrite.tmpDataPath=/vmagent-data
+      - -remoteWrite.maxDiskUsagePerURL={{ monitoring_agent_vmagent_disk_buffer }}
+    volumes:
+      - {{ monitoring_agent_dirs.config }}/scrape.yml:/etc/vmagent/scrape.yml:ro
+      - {{ monitoring_agent_dirs.vmagent }}:/vmagent-data
+{% if monitoring_agent_logs %}
+
+  vector:
+    image: {{ monitoring_agent_images.vector }}
+    container_name: vector
+    restart: unless-stopped
+    network_mode: host
+    logging: *logging
+    command: ["--config", "/etc/vector/vector.yaml"]
+    volumes:
+      - {{ monitoring_agent_dirs.config }}/vector.yaml:/etc/vector/vector.yaml:ro
+      - {{ monitoring_agent_dirs.vector }}:/var/lib/vector
+{% if monitoring_agent_log_docker %}
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+{% endif %}
+{% if monitoring_agent_log_journald %}
+      - /etc/machine-id:/etc/machine-id:ro
+{% for dir in monitoring_agent_journal_mounts %}
+      - {{ dir }}:{{ dir }}:ro
+{% endfor %}
+{% endif %}
+{% for dir in monitoring_agent_log_dirs_present %}
+      - {{ dir }}:{{ dir }}:ro
+{% endfor %}
+{% endif %}
+{% if monitoring_agent_smartctl %}
+
+  smartctl-exporter:
+    image: {{ monitoring_agent_images.smartctl_exporter }}
+    container_name: smartctl-exporter
+    restart: unless-stopped
+    network_mode: host
+    privileged: true
+    user: root
+    logging: *logging
+    command:
+      - --web.listen-address=127.0.0.1:{{ monitoring_agent_ports.smartctl_exporter }}
+      # Don't wake spun-down disks: skip any device in standby (the default, kept explicit)
+      - --smartctl.powermode-check=standby
+      - --smartctl.rescan=10m
+{% endif %}
+{% if monitoring_agent_cadvisor %}
+
+  cadvisor:
+    image: {{ monitoring_agent_images.cadvisor }}
+    container_name: cadvisor
+    restart: unless-stopped
+    network_mode: host
+    privileged: true
+    logging: *logging
+    devices:
+      - /dev/kmsg
+    command:
+      - --listen_ip=127.0.0.1
+      - --port={{ monitoring_agent_ports.cadvisor }}
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=percpu,process,sched,tcp,udp,advtcp,hugetlb,referenced_memory,cpu_topology,resctrl,memory_numa
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+{% endif %}

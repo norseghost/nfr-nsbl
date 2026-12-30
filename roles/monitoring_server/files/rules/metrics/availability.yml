@@ -1,0 +1,38 @@
+groups:
+  - name: availability
+    rules:
+      # Always firing. Alertmanager pings the dead man's switch with it, so if rule
+      # evaluation, Alertmanager or the link out breaks, the other end notices.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: Alerting pipeline heartbeat
+
+      # Hosts that reported in the last day but not now. A host removed for good
+      # keeps this firing for a day, then it clears by itself.
+      - alert: HostMetricsMissing
+        expr: last_over_time(up{job="node"}[1d]) unless on(host) up{job="node"}
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.host }} stopped reporting metrics"
+
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} on {{ $labels.host }} is not answering"
+
+      # The disk buffer only grows while VictoriaLogs is unreachable or rejecting
+      - alert: LogShippingBacklog
+        expr: max by (host) (vector_buffer_size_bytes{component_id="victorialogs"}) > 100e6
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} is not getting its logs to VictoriaLogs ({{ $value | humanize1024 }}B queued)"

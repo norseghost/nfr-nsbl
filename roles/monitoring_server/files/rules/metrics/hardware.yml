@@ -1,0 +1,184 @@
+# Failing hardware gets fixed thresholds: no baseline needed to know a pending sector is bad.
+groups:
+  - name: disks
+    rules:
+      - alert: SmartStatusFailed
+        expr: smartctl_device_smart_status == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: SMART overall health FAILED"
+
+      - alert: DiskBadSectors
+        expr: |
+          smartctl_device_attribute{
+            attribute_value_type="raw",
+            attribute_name=~"Reallocated_Sector_Ct|Reallocated_Event_Count|Current_Pending_Sector|Offline_Uncorrectable|Reported_Uncorrect"
+          } > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: {{ $labels.attribute_name }} = {{ $value }}"
+
+      - alert: NvmeCriticalWarning
+        expr: smartctl_device_critical_warning > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: NVMe critical warning flags = {{ $value }}"
+
+      - alert: NvmeMediaErrors
+        expr: smartctl_device_media_errors > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: {{ $value }} NVMe media errors"
+
+      - alert: NvmeWearHigh
+        expr: smartctl_device_percentage_used > 80
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: {{ $value }}% of NVMe endurance used"
+
+      # NVMe runs hotter than spinning disks, so it gets a higher limit
+      - alert: DiskHot
+        expr: |
+          (smartctl_device_temperature{temperature_type="current"} > 55 unless on(host, device) smartctl_device{interface="nvme"})
+          or
+          (smartctl_device_temperature{temperature_type="current"} > 75 and on(host, device) smartctl_device{interface="nvme"})
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: {{ $value }}°C"
+
+      - alert: FilesystemFillingUp
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs"}[6h], 4 * 86400) < 0
+          and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.25
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}:{{ $labels.mountpoint }} fills up within 4 days at the current rate"
+
+      - alert: FilesystemAlmostFull
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs"} / node_filesystem_size_bytes < 0.05
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.host }}:{{ $labels.mountpoint }} has {{ $value | humanizePercentage }} free"
+
+      - alert: InodesAlmostGone
+        expr: node_filesystem_files_free{fstype!~"tmpfs|ramfs"} / node_filesystem_files < 0.05 and node_filesystem_files > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}:{{ $labels.mountpoint }} is out of inodes soon"
+
+  - name: hosts
+    rules:
+      - alert: OomKill
+        expr: increase(node_vmstat_oom_kill[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: the kernel OOM killer fired"
+
+      - alert: MemoryNearlyGone
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: {{ $value | humanizePercentage }} of memory available"
+
+      - alert: NetworkErrors
+        expr: |
+          increase(node_network_receive_errs_total{device!~"lo|veth.*|docker.*|br-.*"}[30m])
+          + increase(node_network_transmit_errs_total{device!~"lo|veth.*|docker.*|br-.*"}[30m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }} {{ $labels.device }}: {{ $value }} interface errors in 30m"
+
+      # Noisy neighbour on a VPS or OCI instance
+      - alert: CpuStolen
+        expr: avg by (host) (rate(node_cpu_seconds_total{mode="steal"}[10m])) > 0.2
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: {{ $value | humanizePercentage }} of CPU time stolen by the hypervisor"
+
+      - alert: CpuTemperatureHigh
+        expr: max by (host) (node_hwmon_temp_celsius) > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: a hwmon sensor reads {{ $value }}°C"
+
+      - alert: SystemdUnitFailed
+        expr: node_systemd_unit_state{state="failed"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: {{ $labels.name }} failed"
+
+      # Without this a broken collector just means SystemdUnitFailed never fires
+      - alert: SystemdCollectorBroken
+        expr: node_scrape_collector_success{collector="systemd"} == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: node_exporter cannot read systemd unit states"
+
+      - alert: HostRebooted
+        expr: time() - node_boot_time_seconds < 600
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.host }} booted {{ $value | humanizeDuration }} ago"
+
+  - name: containers
+    rules:
+      - alert: ContainerRestartLoop
+        expr: changes(container_start_time_seconds{name!=""}[30m]) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: container {{ $labels.name }} restarted {{ $value }} times in 30m"
+
+      - alert: ContainerOomKilled
+        expr: increase(container_oom_events_total{name!=""}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.host }}: container {{ $labels.name }} hit its memory limit"
+
+  # Oracle reclaims Always Free compute that sits idle. For Arm instances the rule is
+  # 95th percentile of CPU, network and memory all under 20% for 7 days. Network is
+  # not modelled here, so this only says that CPU and memory are both low.
+  - name: oci_idle
+    rules:
+      - alert: OciIdleReclaimRisk
+        expr: |
+          quantile_over_time(0.95, host:cpu_busy:ratio_1h{site="oci"}[7d]) < 0.2
+          and quantile_over_time(0.95, host:mem_used:ratio_1h{site="oci"}[7d]) < 0.2
+          and count_over_time(host:cpu_busy:ratio_1h{site="oci"}[7d]) > 1900
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $labels.host }} looks idle enough to be reclaimed (CPU and memory p95 under 20% for 7d); check network too"

@@ -1,0 +1,17 @@
+# Hourly-smoothed series that the baseline is built from. Recorded every 5 minutes, so
+# "this hour last week" is a plain lookup. They also feed the dashboards and the
+# OciIdleReclaimRisk alert, so they are always on.
+groups:
+  - name: baseline_inputs
+    interval: 5m
+    rules:
+      - record: host:cpu_busy:ratio_1h
+        expr: 1 - avg by (host, site) (rate(node_cpu_seconds_total{mode="idle"}[1h]))
+      - record: host:iowait:ratio_1h
+        expr: avg by (host, site) (rate(node_cpu_seconds_total{mode="iowait"}[1h]))
+      - record: host:mem_used:ratio_1h
+        expr: 1 - sum by (host, site) (avg_over_time(node_memory_MemAvailable_bytes[1h])) / sum by (host, site) (avg_over_time(node_memory_MemTotal_bytes[1h]))
+      - record: host:net_tx_bytes:rate_1h
+        expr: sum by (host, site) (rate(node_network_transmit_bytes_total{device!~"lo|veth.*|docker.*|br-.*|tailscale0"}[1h]))
+      - record: host:net_rx_bytes:rate_1h
+        expr: sum by (host, site) (rate(node_network_receive_bytes_total{device!~"lo|veth.*|docker.*|br-.*|tailscale0"}[1h]))

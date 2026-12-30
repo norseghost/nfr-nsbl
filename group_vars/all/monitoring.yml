@@ -1,0 +1,30 @@
+---
+# Contract shared by monitoring_server and monitoring_agent.
+#
+# Agents push to the server over the tailnet (MagicDNS), the same way btrbk
+# reaches kvasir.ts.h0g.in. Hosts behind NAT (OCI, VPS) need nothing opened.
+
+# Same value as headscale.dns.base_domain, which is only defined for the vpn host
+tailnet_domain: ts.h0g.in
+
+monitoring:
+  # First host of the `monitoring_server` group in hosts.yml
+  server: "{{ groups['monitoring_server'] | first }}"
+  # Where agents push. Override per group if a LAN name is better, e.g. in
+  # group_vars/local.yml: "{{ monitoring.server }}.{{ lan_domain }}"
+  server_fqdn: "{{ monitoring.server }}.{{ tailnet_domain }}"
+  # Interface the server stack publishes on. 0.0.0.0 means tailnet and LAN.
+  # Nothing in the stack authenticates writes, so narrow this if the LAN is not trusted.
+  server_bind_addr: "0.0.0.0"
+  # How the server host reaches its own published ports
+  server_local_addr: "{{ '127.0.0.1' if monitoring.server_bind_addr == '0.0.0.0' else monitoring.server_bind_addr }}"
+  ports:
+    victoria_metrics: 8428
+    victoria_logs: 9428
+    # OPNsense and Unraid send syslog here (tcp + udp)
+    syslog: 5140
+    grafana: 3000
+    alertmanager: 9093
+    vmalert_metrics: 8880
+    vmalert_logs: 8881
+    opnsense_exporter: 8082

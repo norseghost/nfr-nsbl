@@ -1,0 +1,205 @@
+---
+- name: Check that the secrets this stack needs are in the vault
+  ansible.builtin.assert:
+    that:
+      - monitoring_grafana_admin_password is defined
+      - monitoring_ntfy_password is defined
+      - not monitoring_server_opnsense or monitoring_opnsense_api_key is defined
+      - not monitoring_server_opnsense or monitoring_opnsense_api_secret is defined
+    fail_msg: >-
+      Missing vault variables. Needed: monitoring_grafana_admin_password, monitoring_ntfy_password
+      (the ntfy `{{ monitoring_server_ntfy.user }}` user's password), and with monitoring_server_opnsense:
+      monitoring_opnsense_api_key and monitoring_opnsense_api_secret.
+    quiet: true
+
+# No service here authenticates writes or deletes, and published ports bypass ufw
+- name: Refuse to publish on every interface of a VPS
+  ansible.builtin.assert:
+    that:
+      - >-
+        monitoring.server_bind_addr != '0.0.0.0'
+        or inventory_hostname not in groups['vps'] | default([])
+    fail_msg: >-
+      {{ inventory_hostname }} is a VPS. Set monitoring.server_bind_addr in
+      group_vars/all/monitoring.yml to its tailnet address.
+    quiet: true
+
+- name: Check that docker compose is available
+  ansible.builtin.command: docker compose version
+  register: monitoring_server_compose_check
+  changed_when: false
+  failed_when: false
+
+- name: Fail early when docker compose is missing
+  ansible.builtin.assert:
+    that:
+      - monitoring_server_compose_check.rc == 0
+    fail_msg: "`docker compose` is not available on {{ inventory_hostname }}. Run the docker role first (Unraid: install Compose Manager)."
+    quiet: true
+
+# Owners are the uids the images run as
+- name: Create directories
+  ansible.builtin.file:
+    path: "{{ item.value.path }}"
+    state: directory
+    owner: "{{ item.value.owner | default('root') }}"
+    mode: "{{ item.value.mode | default('0750') }}"
+  loop: "{{ monitoring_server_dir_specs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  vars:
+    monitoring_server_dir_specs:
+      victoria_metrics: { path: "{{ monitoring_server_dirs.victoria_metrics }}" }
+      victoria_logs: { path: "{{ monitoring_server_dirs.victoria_logs }}" }
+      grafana: { path: "{{ monitoring_server_dirs.grafana }}", owner: "472" }
+      alertmanager: { path: "{{ monitoring_server_dirs.alertmanager }}", owner: "65534" }
+      config: { path: "{{ monitoring_server_dirs.config }}" }
+      config_grafana: { path: "{{ monitoring_server_dirs.config }}/grafana" }
+      rules: { path: "{{ monitoring_server_dirs.rules }}" }
+      rules_metrics: { path: "{{ monitoring_server_dirs.rules }}/metrics", mode: "0755" }
+      rules_logs: { path: "{{ monitoring_server_dirs.rules }}/logs", mode: "0755" }
+      dashboards: { path: "{{ monitoring_server_dirs.dashboards }}", mode: "0755" }
+      secrets: { path: "{{ monitoring_server_dirs.secrets }}" }
+
+- name: Copy alert rules for metrics
+  ansible.builtin.copy:
+    src: "rules/metrics/{{ item }}.yml"
+    dest: "{{ monitoring_server_dirs.rules }}/metrics/{{ item }}.yml"
+    mode: "0644"
+  loop: "{{ monitoring_server_metric_rules }}"
+  notify: reload vmalert
+  vars:
+    monitoring_server_metric_rules: >-
+      {{ ['availability', 'hardware', 'baseline_record', 'baseline_stats']
+         + (['baseline_alerts'] if monitoring_server_baseline_alerts else []) }}
+
+- name: Remove baseline alerts while they are switched off
+  ansible.builtin.file:
+    path: "{{ monitoring_server_dirs.rules }}/metrics/baseline_alerts.yml"
+    state: absent
+  when: not monitoring_server_baseline_alerts
+  notify: reload vmalert
+
+- name: Copy alert rules for logs
+  ansible.builtin.copy:
+    src: rules/logs/logs.yml
+    dest: "{{ monitoring_server_dirs.rules }}/logs/logs.yml"
+    mode: "0644"
+  notify: reload vmalert
+
+- name: Copy alertmanager config
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ monitoring_server_dirs.config }}/alertmanager.yml"
+    mode: "0644"
+  notify: restart alertmanager
+
+- name: Copy ntfy password for alertmanager
+  ansible.builtin.copy:
+    content: "{{ monitoring_ntfy_password }}"
+    dest: "{{ monitoring_server_dirs.secrets }}/ntfy_password"
+    owner: "65534"
+    mode: "0400"
+  no_log: true
+  notify: restart alertmanager
+
+- name: Copy Grafana provisioning
+  ansible.builtin.template:
+    src: "grafana_{{ item }}.yml.j2"
+    dest: "{{ monitoring_server_dirs.config }}/grafana/{{ item }}.yml"
+    mode: "0644"
+  loop:
+    - datasources
+    - dashboards
+  notify: restart grafana
+
+- name: Fetch dashboards (only if not already there)
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "{{ monitoring_server_dirs.dashboards }}/{{ item.name }}.json"
+    mode: "0644"
+    force: false
+  loop: "{{ monitoring_server_dashboards }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Holds the Grafana and OPNsense secrets
+- name: Copy compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ monitoring_server_base_dir }}/compose.yml"
+    mode: "0600"
+  no_log: true
+
+- name: Bring monitoring stack up
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_server_base_dir }}"
+    pull: missing
+    remove_orphans: true
+    state: present
+  register: monitoring_server_compose
+
+- name: Apply config changes now rather than at the end of the play
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify stack is running
+  ansible.builtin.assert:
+    that:
+      - >-
+        monitoring_server_compose.containers
+        | selectattr('State', 'equalto', 'running')
+        | map(attribute='Service') | list | sort
+        == monitoring_server_services | sort
+    fail_msg: "Expected {{ monitoring_server_services }} to be running"
+    quiet: true
+  vars:
+    monitoring_server_services: >-
+      {{ ['victoria-metrics', 'victoria-logs', 'vmalert-metrics', 'vmalert-logs', 'alertmanager', 'grafana']
+         + (['opnsense-exporter'] if monitoring_server_opnsense else []) }}
+
+# The distroless VictoriaMetrics images have no shell for compose healthchecks, so ask over HTTP
+- name: Wait for the services to answer
+  ansible.builtin.uri:
+    url: "http://{{ monitoring.server_local_addr }}:{{ item.port }}{{ item.path }}"
+  register: monitoring_server_health
+  until: monitoring_server_health is succeeded
+  retries: 12
+  delay: 5
+  changed_when: false
+  loop:
+    - { name: victoria-metrics, port: "{{ monitoring.ports.victoria_metrics }}", path: /health }
+    - { name: victoria-logs, port: "{{ monitoring.ports.victoria_logs }}", path: /health }
+    - { name: vmalert-metrics, port: "{{ monitoring.ports.vmalert_metrics }}", path: /health }
+    - { name: vmalert-logs, port: "{{ monitoring.ports.vmalert_logs }}", path: /health }
+    - { name: alertmanager, port: "{{ monitoring.ports.alertmanager }}", path: /-/healthy }
+    - { name: grafana, port: "{{ monitoring.ports.grafana }}", path: /api/health }
+  loop_control:
+    label: "{{ item.name }}"
+
+# Proves vmalert evaluates rules and Alertmanager receives them
+- name: Wait for the Watchdog alert to reach alertmanager
+  ansible.builtin.uri:
+    url: "http://{{ monitoring.server_local_addr }}:{{ monitoring.ports.alertmanager }}/api/v2/alerts"
+    return_content: true
+  register: monitoring_server_watchdog
+  until: monitoring_server_watchdog.json | selectattr('labels.alertname', 'equalto', 'Watchdog') | list | length > 0
+  retries: 12
+  delay: 10
+  changed_when: false
+
+# Grafana installs the VictoriaLogs plugin from grafana.com when it starts
+- name: Check Grafana can reach both datasources
+  ansible.builtin.uri:
+    url: "http://{{ monitoring.server_local_addr }}:{{ monitoring.ports.grafana }}/api/datasources/uid/{{ item }}/health"
+    url_username: admin
+    url_password: "{{ monitoring_grafana_admin_password }}"
+    force_basic_auth: true
+  register: monitoring_server_datasource_health
+  until: monitoring_server_datasource_health is succeeded
+  retries: 12
+  delay: 10
+  changed_when: false
+  no_log: true
+  loop:
+    - victoriametrics
+    - victorialogs

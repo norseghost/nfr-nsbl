@@ -1,0 +1,3 @@
+---
+# Home: real disks, so SMART makes sense
+monitoring_agent_smartctl: true

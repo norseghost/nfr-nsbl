@@ -1,0 +1,148 @@
+---
+- name: Check that a monitoring server is defined
+  ansible.builtin.assert:
+    that:
+      - groups['monitoring_server'] | default([]) | length > 0
+    fail_msg: "Add a host to the monitoring_server group in hosts.yml"
+    quiet: true
+
+# A failed dynamic inventory is only a warning, and the OCI hosts would silently be skipped
+- name: Check that the OCI inventory loaded
+  ansible.builtin.assert:
+    that:
+      - groups['oci'] | default([]) | length > 0
+    fail_msg: >-
+      No hosts in the oci group. Run `ansible-inventory --graph oci` and check
+      requirements.txt, requirements.yml and ~/.oci/config.
+    quiet: true
+  run_once: true
+
+- name: Check that docker compose is available
+  ansible.builtin.command: docker compose version
+  register: monitoring_agent_compose_check
+  changed_when: false
+  failed_when: false
+
+- name: Fail early when docker compose is missing
+  ansible.builtin.assert:
+    that:
+      - monitoring_agent_compose_check.rc == 0
+    fail_msg: >-
+      `docker compose` is not available on {{ inventory_hostname }}.
+      {{ 'Unraid does not ship the compose plugin: install Compose Manager from Community Applications.'
+         if host.is_unraid else 'Run the docker role first.' }}
+    quiet: true
+
+- name: Create directories
+  ansible.builtin.file:
+    path: "{{ item.value }}"
+    state: directory
+    # node_exporter runs as nobody and has to read the textfile directory
+    mode: "{{ '0755' if item.key == 'textfile' else '0750' }}"
+  loop: "{{ monitoring_agent_dirs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Look for journald directories
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /var/log/journal
+    - /run/log/journal
+  register: monitoring_agent_journal_dirs
+  when: monitoring_agent_logs and monitoring_agent_log_journald
+
+- name: Remember which journal directories exist
+  ansible.builtin.set_fact:
+    monitoring_agent_journal_mounts: >-
+      {{ monitoring_agent_journal_dirs.results | selectattr('stat.exists') | map(attribute='item') | list }}
+  when: monitoring_agent_logs and monitoring_agent_log_journald
+
+# Docker creates missing bind-mount sources as root. For /var/log/caddy that
+# would stop caddy from writing its logs, so only mount what is already there
+- name: Look for log directories
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ monitoring_agent_log_dirs }}"
+  register: monitoring_agent_log_dir_stats
+  when: monitoring_agent_logs
+
+- name: Remember which log directories exist
+  ansible.builtin.set_fact:
+    monitoring_agent_log_dirs_present: >-
+      {{ monitoring_agent_log_dir_stats.results | selectattr('stat.exists') | map(attribute='item') | list }}
+  when: monitoring_agent_logs
+
+- name: Copy compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ monitoring_agent_base_dir }}/compose.yml"
+    mode: "0640"
+
+- name: Copy vmagent scrape config
+  ansible.builtin.template:
+    src: scrape.yml.j2
+    dest: "{{ monitoring_agent_dirs.config }}/scrape.yml"
+    mode: "0640"
+  notify: restart monitoring agent
+
+- name: Copy vector config
+  ansible.builtin.template:
+    src: vector.yaml.j2
+    dest: "{{ monitoring_agent_dirs.config }}/vector.yaml"
+    mode: "0640"
+    # `vector validate` doesn't need the sources to exist
+    validate: "docker run --rm -v %s:/etc/vector/vector.yaml:ro {{ monitoring_agent_images.vector }} validate --no-environment /etc/vector/vector.yaml"
+  notify: restart monitoring agent
+  when: monitoring_agent_logs
+
+- name: Bring monitoring agent up
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_agent_base_dir }}"
+    pull: missing
+    remove_orphans: true
+    state: present
+  register: monitoring_agent_compose
+
+- name: Apply config changes now rather than at the end of the play
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify agent containers are running
+  ansible.builtin.assert:
+    that:
+      - >-
+        monitoring_agent_compose.containers
+        | selectattr('State', 'equalto', 'running')
+        | map(attribute='Service') | list | sort
+        == monitoring_agent_services | sort
+    fail_msg: "Expected {{ monitoring_agent_services }} to be running"
+    quiet: true
+
+# End to end: the point is data arriving at the server, not containers running
+- name: Wait for this host's metrics to show up on the server
+  ansible.builtin.uri:
+    url: >-
+      http://{{ monitoring.server_fqdn }}:{{ monitoring.ports.victoria_metrics }}/api/v1/query?query={{ monitoring_agent_metrics_probe | urlencode }}
+    timeout: 10
+  vars:
+    monitoring_agent_metrics_probe: 'up{job="node",host="{{ inventory_hostname }}"} == 1'
+  register: monitoring_agent_metrics_check
+  until: (monitoring_agent_metrics_check.json | default({})).get('data', {}).get('result', []) | length > 0
+  retries: 12
+  delay: 10
+  changed_when: false
+
+- name: Wait for this host's logs to show up on the server
+  ansible.builtin.uri:
+    url: >-
+      http://{{ monitoring.server_fqdn }}:{{ monitoring.ports.victoria_logs }}/select/logsql/query?query={{ monitoring_agent_logs_probe | urlencode }}&limit=1
+    return_content: true
+    timeout: 10
+  vars:
+    monitoring_agent_logs_probe: '_time:5m {host="{{ inventory_hostname }}"}'
+  register: monitoring_agent_logs_check
+  until: monitoring_agent_logs_check.content | default('') | length > 0
+  retries: 12
+  delay: 10
+  changed_when: false
+  when: monitoring_agent_logs
